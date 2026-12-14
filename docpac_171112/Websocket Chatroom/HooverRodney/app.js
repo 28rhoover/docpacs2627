@@ -7,6 +7,7 @@ const db = require('./database.js');
 const port = process.env.PORT;
 const secret = process.env.SECRET;
 const http = require('http');
+const { type } = require('os');
 const server = http.createServer(app);
 const io = require('socket.io')(server);
 
@@ -69,6 +70,7 @@ function userList(u) {
     const roomToEdit = rooms.get(u);
     const roomValues = roomToEdit.values();
     const arrayedList = Array.from(roomValues);
+    io.to(u).emit("roomUserList", arrayedList);
     console.log(`List: ${arrayedList}`);
 }
 
@@ -97,6 +99,23 @@ io.on("connection", socket => {
             console.log(socket.rooms);
         } else {
             socket.emit("roomError", "The room you attempted to join does not exist!");
+        }
+    });
+    socket.on("chatMessage", chatMessage => {
+        if (socket.currentRoom) {
+            if (typeof chatMessage == "string") {
+                const trimmedMessage = chatMessage.trim();
+                if(trimmedMessage !== "" || trimmedMessage.length < 1000) {
+                    const message = {
+                        username: socket.username,
+                        text: trimmedMessage,
+                        roomName: socket.currentRoom
+                    }
+                    io.to(socket.currentRoom).emit("newMessage", message);
+                } else {
+                    //throw error
+                }
+            }
         }
     });
 });
