@@ -19,7 +19,7 @@ const sessionMiddleware = session({ //Session Middleware
     cookie: {
         httpOnly: true,
         sameSite: true,
-        maxAge: 600000
+        maxAge: 6000000
     }
 });
 
@@ -29,16 +29,6 @@ app.set('view engine', 'ejs');
 //Middleware
 app.use(express.static('public')); //Static-File Middleware
 app.use(express.urlencoded({ extended: false })); //URL-Encoding Middleware
-// app.use(session({ //Session Middleware
-//     secret: secret,
-//     resave: false,
-//     saveUninitialized: false,
-//     cookie: {
-//         httpOnly: true,
-//         sameSite: true,
-//         maxAge: 600000
-//     }
-// }));
 app.use(sessionMiddleware);
 
 
@@ -66,7 +56,7 @@ rooms.set("general", generalRoom);
 rooms.set("games", gamesRoom);
 rooms.set("help", helpRoom);
 
-function userList(u) {
+function updateRoomUsers(u) {
     const roomToEdit = rooms.get(u);
     const roomValues = roomToEdit.values();
     const arrayedList = Array.from(roomValues);
@@ -79,13 +69,16 @@ io.on("connection", socket => {
     socket.on("joinRoom", roomToJoin => {
         if (roomToJoin === "general" || roomToJoin === "games" || roomToJoin === "help") {
             const previousRoom = socket.currentRoom;
-            //Leaves the current room
-            if (previousRoom && previousRoom !== roomToJoin) {
+            if (previousRoom === roomToJoin) {
+                return; //prevents all of the join code from running and causing a refresh if the room didn't change
+            }
+            if (previousRoom) {
+                //Leaves the current room
                 socket.leave(previousRoom);
                 const roomToDelete = rooms.get(previousRoom);
                 roomToDelete.delete(socket.id);
                 console.log(`User (${socket.username}) left room: ${previousRoom}`);
-                userList(previousRoom);
+                updateRoomUsers(previousRoom);
             }
             //Joins the room
             socket.join(roomToJoin);
@@ -93,7 +86,7 @@ io.on("connection", socket => {
             //Add socket to map
             const roomToEdit = rooms.get(roomToJoin);
             roomToEdit.set(socket.id, socket.username);
-            userList(roomToJoin);
+            updateRoomUsers(roomToJoin);
             socket.emit("roomJoined", roomToJoin);
             console.log(`User (${socket.username}) joined room: ${socket.currentRoom}`);
             console.log(socket.rooms);
@@ -101,11 +94,19 @@ io.on("connection", socket => {
             socket.emit("roomError", "The room you attempted to join does not exist!");
         }
     });
+    socket.on("disconnect", (reason) => {
+        if (socket.currentRoom) {
+            const roomToDelete = rooms.get(socket.currentRoom);
+            roomToDelete.delete(socket.id);
+            updateRoomUsers(socket.currentRoom);
+        }
+        console.log(`User (${socket.username}) with socket ID of ${socket.id} has disconnected from room: ${socket.currentRoom}. Reason: ${reason}`);
+    });
     socket.on("chatMessage", chatMessage => {
         if (socket.currentRoom) {
             if (typeof chatMessage == "string") {
                 const trimmedMessage = chatMessage.trim();
-                if(trimmedMessage !== "" || trimmedMessage.length < 1000) {
+                if (trimmedMessage !== "" && trimmedMessage.length < 1000) {
                     const message = {
                         username: socket.username,
                         text: trimmedMessage,
@@ -113,9 +114,13 @@ io.on("connection", socket => {
                     }
                     io.to(socket.currentRoom).emit("newMessage", message);
                 } else {
-                    //throw error
+                    socket.emit("roomError", "The message you tried to send didn't match the length requirements!");
                 }
+            } else { //if the type of the chat message isn't a string
+                socket.emit("roomError", "The message you tried to send was invalid (it wasn't a string)!");
             }
+        } else { //if the user is currently not in a room
+            socket.emit("roomError", "Unable to send message; you're not currently in a room!");
         }
     });
 });
